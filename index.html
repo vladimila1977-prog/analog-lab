@@ -1358,6 +1358,8 @@ const GP_TXT={btn:['Выбрать из Google Фото','Choose from Google Pho
  wait:['Выберите фото в открывшемся окне Google Фото…','Pick a photo in the Google Photos window…','בחרו תמונה בחלון Google Photos…','Choisissez une photo dans la fenêtre Google Photos…','Elija una foto en la ventana de Google Fotos…','Wählen Sie ein Foto im Google-Fotos-Fenster…'],
  get:['Загружаю оригинал…','Downloading the original…','מוריד את המקור…','Téléchargement de l’original…','Descargando el original…','Original wird geladen…'],
  file:['Откройте страницу по адресу https://… (с компьютера из файла вход Google не работает).','Open the app from an https:// address (Google sign-in does not work from a local file).','פתחו את האפליקציה מכתובת https://… (התחברות Google לא עובדת מקובץ מקומי).','Ouvrez l’application via une adresse https:// (la connexion Google ne fonctionne pas depuis un fichier local).','Abra la aplicación desde una dirección https:// (el inicio de sesión de Google no funciona desde un archivo local).','Öffnen Sie die App über eine https://-Adresse (Google-Anmeldung funktioniert nicht aus einer lokalen Datei).'],
+ open:['Открыть выбор фото','Open photo picker','פתיחת בחירת תמונה','Ouvrir la sélection','Abrir selección','Auswahl öffnen'],
+ ready:['Вход выполнен.','Signed in.','התחברת.','Connecté.','Sesión iniciada.','Angemeldet.'],
  err:['Не получилось: ','Failed: ','נכשל: ','Échec : ','Error: ','Fehlgeschlagen: '],
  small:['Внимание: пришёл уменьшенный снимок. Скачайте оригинал в Google Фото кнопкой «Скачать» и откройте файл.','Warning: a reduced-size image came back. Download the original with “Download” in Google Photos and open the file.','שימו לב: התקבלה תמונה מוקטנת. הורידו את המקור ב-Google Photos ופתחו את הקובץ.','Attention : une image réduite a été reçue. Téléchargez l’original dans Google Photos et ouvrez le fichier.','Atención: llegó una imagen reducida. Descargue el original en Google Fotos y abra el archivo.','Achtung: Es kam ein verkleinertes Bild an. Laden Sie das Original in Google Fotos herunter und öffnen Sie die Datei.']};
 function gpT(k){return GP_TXT[k][lensLangIdx()]||GP_TXT[k][0]}
@@ -1373,16 +1375,14 @@ function gpT(k){return GP_TXT[k][lensLangIdx()]||GP_TXT[k][0]}
   c.requestAccessToken({prompt:tok?'':'select_account'})})}
  const api=(t,u,o={})=>fetch(u,Object.assign({headers:{Authorization:'Bearer '+t}},o)).then(async r=>{if(!r.ok)throw new Error(r.status+' '+(await r.text()).slice(0,160));return r});
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
- btn.addEventListener('click',async()=>{
-  if(location.protocol==='file:'){say(gpT('file'));return}
-  btn.disabled=true;let win=null,sid=null,t=null;
+ let busy=false;
+ if(location.protocol!=='file:')loadGis().catch(()=>{});
+ function offer(uri){ // второй шаг: отдельная кнопка, чтобы окно открывалось по клику
+  toast.textContent='';const b=document.createElement('button');b.type='button';b.textContent=gpT('open');b.style.cssText='font:inherit;padding:6px 12px;cursor:pointer;margin-left:6px';
+  b.onclick=()=>{const w=window.open(uri,'_blank');if(!w){toast.textContent=gpT('err')+'popup blocked';return}toast.textContent=gpT('wait')};
+  toast.append(gpT('ready')+' ',b);toast.style.display='block';clearTimeout(tt)}
+ async function finish(t,sid,ses){
   try{
-   win=window.open('about:blank','_blank');
-   say(gpT('login'));await loadGis();t=await getToken();
-   const ses=await(await api(t,'https://photospicker.googleapis.com/v1/sessions',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({pickingConfig:{maxItemCount:'1'}})})).json();
-   sid=ses.id;const uri=ses.pickerUri+(ses.pickerUri.endsWith('/')?'':'/')+'autoclose';
-   if(win&&!win.closed)win.location.href=uri;else window.open(uri,'_blank');
-   say(gpT('wait'));
    let poll=Number(String(ses.pollingConfig&&ses.pollingConfig.pollInterval||'3s').replace('s',''))*1000||3000,tmo=Date.now()+(parseFloat(String(ses.pollingConfig&&ses.pollingConfig.timeoutIn||'600s'))||600)*1000,done=false;
    while(Date.now()<tmo){await sleep(poll);const s=await(await api(t,'https://photospicker.googleapis.com/v1/sessions/'+sid)).json();if(s.mediaItemsSet){done=true;break}}
    if(!done)throw new Error('timeout');
@@ -1395,8 +1395,20 @@ function gpT(k){return GP_TXT[k][lensLangIdx()]||GP_TXT[k][0]}
    const dt=new DataTransfer();dt.items.add(f);const inp=document.getElementById('file');inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}));
    const mp=it.mediaFile.mediaFileMetadata||{};say(name+' · '+(mp.width&&mp.height?mp.width+'×'+mp.height+' · ':'')+(blob.size/1048576).toFixed(1)+' MB');
    setTimeout(()=>{try{const L=Math.max(source.width,source.height);if(mp.width&&mp.height&&L*1.05<Math.max(mp.width,mp.height))say(gpT('small'))}catch(e){}},2500);
-  }catch(e){if(win&&!win.closed&&!sid)win.close();say(gpT('err')+(e.message||e))}
-  finally{btn.disabled=false;if(sid&&t)fetch('https://photospicker.googleapis.com/v1/sessions/'+sid,{method:'DELETE',headers:{Authorization:'Bearer '+t}}).catch(()=>{})}
+  }catch(e){say(gpT('err')+(e.message||e))}
+  finally{busy=false;btn.disabled=false;fetch('https://photospicker.googleapis.com/v1/sessions/'+sid,{method:'DELETE',headers:{Authorization:'Bearer '+t}}).catch(()=>{})}
+ }
+ btn.addEventListener('click',()=>{
+  if(location.protocol==='file:'){say(gpT('file'));return}
+  if(busy)return;
+  if(!(window.google&&google.accounts&&google.accounts.oauth2)){say(gpT('err')+'Google script not loaded, retry');loadGis().catch(()=>{});return}
+  busy=true;btn.disabled=true;say(gpT('login'));
+  // getToken вызывается синхронно из клика, пока действует жест пользователя
+  getToken().then(async t=>{
+   const ses=await(await api(t,'https://photospicker.googleapis.com/v1/sessions',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({pickingConfig:{maxItemCount:'1'}})})).json();
+   const uri=ses.pickerUri+(ses.pickerUri.endsWith('/')?'':'/')+'autoclose';
+   offer(uri);finish(t,ses.id,ses);
+  }).catch(e=>{busy=false;btn.disabled=false;say(gpT('err')+(e.message||e))});
  });
  const bar=document.getElementById('ui2bar');let tab=null;
  if(bar){const ref=[...bar.querySelectorAll('button')].find(x=>/Открыть фото|Open photo/i.test(x.textContent));tab=document.createElement('button');tab.type='button';tab.id='gpTab';if(ref){tab.className=ref.className;ref.after(tab)}else bar.prepend(tab);tab.addEventListener('click',()=>btn.click())}
