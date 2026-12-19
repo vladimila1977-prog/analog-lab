@@ -1475,13 +1475,22 @@ function gpT(k){return GP_TXT[k][lensLangIdx()]||GP_TXT[k][0]}
   c.requestAccessToken({prompt:tok?'':'select_account'})})}
  async function upload(blob,name){
   const t=await tokP;status(tx('up'),1);
-  const r1=await fetch('https://photoslibrary.googleapis.com/v1/uploads',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-type':'application/octet-stream','X-Goog-Upload-Content-Type':blob.type||'image/jpeg','X-Goog-Upload-Protocol':'raw'},body:blob});
-  if(!r1.ok)throw new Error(r1.status+' '+(await r1.text()).slice(0,160));
-  const up=await r1.text();
-  const r2=await fetch('https://photoslibrary.googleapis.com/v1/mediaItems:batchCreate',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-type':'application/json'},body:JSON.stringify({newMediaItems:[{description:'Analog Lab',simpleMediaItem:{fileName:name,uploadToken:up}}]})});
-  if(!r2.ok)throw new Error(r2.status+' '+(await r2.text()).slice(0,160));
-  const j=await r2.json(),st=j.newMediaItemResults&&j.newMediaItemResults[0]&&j.newMediaItemResults[0].status;
-  if(st&&st.code)throw new Error(st.message||('code '+st.code));
+  let up=null,stage='1/2 отправка файла (uploads)';
+  try{
+   const H1={Authorization:'Bearer '+t,'Content-type':'application/octet-stream','X-Goog-Upload-Content-Type':blob.type||'image/jpeg','X-Goog-Upload-Protocol':'raw'};
+   let r1;
+   try{r1=await fetch('https://photoslibrary.googleapis.com/v1/uploads',{method:'POST',headers:H1,body:blob})}
+   catch(e1){ // запасной вариант: меньше нестандартных заголовков
+    console.warn('[GooglePhotos] retry with fewer headers',e1);
+    r1=await fetch('https://photoslibrary.googleapis.com/v1/uploads',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-type':'application/octet-stream','X-Goog-Upload-Protocol':'raw'},body:blob})}
+   if(!r1.ok)throw new Error('HTTP '+r1.status+' '+(await r1.text()).slice(0,200));
+   up=await r1.text();
+   stage='2/2 добавление в библиотеку (batchCreate)';
+   const r2=await fetch('https://photoslibrary.googleapis.com/v1/mediaItems:batchCreate',{method:'POST',headers:{Authorization:'Bearer '+t,'Content-type':'application/json'},body:JSON.stringify({newMediaItems:[{description:'Analog Lab',simpleMediaItem:{fileName:name,uploadToken:up}}]})});
+   if(!r2.ok)throw new Error('HTTP '+r2.status+' '+(await r2.text()).slice(0,200));
+   const j=await r2.json(),st=j.newMediaItemResults&&j.newMediaItemResults[0]&&j.newMediaItemResults[0].status;
+   if(st&&st.code)throw new Error(st.message||('code '+st.code));
+  }catch(e){throw new Error('['+stage+'] '+(e.message||e)+' · '+(blob.size/1048576).toFixed(1)+' MB')}
   status(tx('ok')+name+' · '+(blob.size/1048576).toFixed(1)+' MB',1);
  }
  let tokP=null;
