@@ -1,6 +1,6 @@
 {
-  "name": "Analog Lab — фотолаборатория",
-  "short_name": "Analog Lab",
+  "name": "Film Lab & Darkroom",
+  "short_name": "Film Lab & Darkroom",
   "description": "Локальная обработка фотографий",
   "start_url": "./",
   "scope": "./",
